@@ -1,2 +1,4 @@
 
-#define VERSION "1.1.0"
+#define VERSION "1.1.1"
+#define TARGET_LIBOBS_VERSION "30.2.4sl41"
+#define TARGET_OBS_STUDIO_NODE_VERSION "0.25.56"

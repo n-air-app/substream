@@ -1,4 +1,4 @@
-﻿/******************************************************************************
+/******************************************************************************
     Copyright (C) 2019 by Dillon Pentz <dillon@vodbox.io>
 
     This program is free software: you can redistribute it and/or modify

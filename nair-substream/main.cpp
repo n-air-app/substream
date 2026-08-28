@@ -176,7 +176,7 @@ void release()
 		signal_handler_disconnect(signalHandler, "stopping", &onStopping, nullptr);
 		signal_handler_disconnect(signalHandler, "stop", &onStopped, nullptr);
 		signal_handler_disconnect(signalHandler, "reconnect", &onReconnect, nullptr);
-		signal_handler_disconnect(signalHandler, "reconnected_success", &onReconnected, nullptr);
+		signal_handler_disconnect(signalHandler, "reconnect_success", &onReconnected, nullptr);
 		signal_handler_disconnect(signalHandler, "deactivate", &onDeactive, nullptr);
 	}
 
@@ -190,7 +190,7 @@ void release()
 // @return JSONオブジェクト - 結果またはエラーメッセージ
 json start(json &arg)
 {
-	blog(LOG_INFO, "start %s", arg.dump().c_str());
+	blog(LOG_INFO, "start requested");
 	release();
 
 	obs_data *outputParam = obs_data_create_from_json(arg["output"].dump().c_str());
@@ -240,7 +240,7 @@ json start(json &arg)
 	signal_handler_connect(signalHandler, "stopping", &onStopping, nullptr);
 	signal_handler_connect(signalHandler, "stop", &onStopped, nullptr);
 	signal_handler_connect(signalHandler, "reconnect", &onReconnect, nullptr);
-	signal_handler_connect(signalHandler, "reconnecte_success", &onReconnected, nullptr);
+	signal_handler_connect(signalHandler, "reconnect_success", &onReconnected, nullptr);
 	signal_handler_connect(signalHandler, "deactivate", &onDeactive, nullptr);
 
 	auto result = obs_output_start(outputInstance);
@@ -274,6 +274,7 @@ json stop()
 // @return JSONオブジェクト - ステータス情報
 json getStatus()
 {
+	static auto lastLogTime = std::chrono::steady_clock::time_point{};
 	json result;
 	bool active = output && obs_output_active(output);
 	result["active"] = active;
@@ -291,6 +292,17 @@ json getStatus()
 		result["dropped"] = obs_output_get_frames_dropped(output);
 	}
 
+	auto now = std::chrono::steady_clock::now();
+	if (now - lastLogTime >= std::chrono::seconds(5))
+	{
+		blog(LOG_INFO, "substream status active %d status %s frames %llu bytes %llu dropped %d",
+		     active, statusMessage.c_str(),
+		     active ? (unsigned long long)obs_output_get_total_frames(output) : 0,
+		     active ? (unsigned long long)obs_output_get_total_bytes(output) : 0,
+		     active ? obs_output_get_frames_dropped(output) : 0);
+		lastLogTime = now;
+	}
+
 	return result;
 }
 
@@ -301,6 +313,9 @@ json getInfo()
 {
 	json result;
 	result["version"] = VERSION;
+	result["libobsVersion"] = TARGET_LIBOBS_VERSION;
+	result["runtimeLibobsVersion"] = obs_get_version_string();
+	result["obsStudioNodeVersion"] = TARGET_OBS_STUDIO_NODE_VERSION;
 	result["process"] = GetCurrentProcessId();
 	return result;
 }
@@ -417,7 +432,10 @@ extern "C"
 	// @return 初期化成功ならtrue
 	bool obs_module_load(void)
 	{
-		blog(LOG_INFO, "substream plugin loaded successfully %s", VERSION);
+		blog(LOG_INFO,
+		     "substream plugin %s loaded (built for libobs %s / obs-studio-node %s; runtime libobs %s)",
+		     VERSION, TARGET_LIBOBS_VERSION, TARGET_OBS_STUDIO_NODE_VERSION,
+		     obs_get_version_string());
 
 		isPluginActive = true;
 

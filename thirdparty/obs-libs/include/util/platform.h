@@ -1,5 +1,5 @@
-﻿/*
- * Copyright (c) 2013 Hugh Bailey <obs.jim@gmail.com>
+/*
+ * Copyright (c) 2023 Lain Bailey <lain@obsproject.com>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -173,8 +173,11 @@ EXPORT int os_copyfile(const char *file_in, const char *file_out);
 EXPORT int os_safe_replace(const char *target_path, const char *from_path,
 			   const char *backup_path);
 
+struct obs_video_info;
+typedef struct obs_video_info obs_video_info_t;
 EXPORT char *os_generate_formatted_filename(const char *extension, bool space,
-					    const char *format);
+					    const char *format,
+					    obs_video_info_t *ovi);
 
 struct os_inhibit_info;
 typedef struct os_inhibit_info os_inhibit_t;

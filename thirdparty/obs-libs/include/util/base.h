@@ -1,5 +1,5 @@
-﻿/*
- * Copyright (c) 2013 Hugh Bailey <obs.jim@gmail.com>
+/*
+ * Copyright (c) 2023 Lain Bailey <lain@obsproject.com>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -91,6 +91,7 @@ PRINTFATTR(1, 2)
 OBS_NORETURN
 #endif
 EXPORT void bcrash(const char *format, ...);
+EXPORT void handle_aborts(int signal_number);
 
 #undef PRINTFATTR
 

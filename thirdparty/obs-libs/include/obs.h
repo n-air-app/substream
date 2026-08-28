@@ -1,5 +1,5 @@
-﻿/******************************************************************************
-    Copyright (C) 2013-2014 by Hugh Bailey <jim@obsproject.com>
+/******************************************************************************
+    Copyright (C) 2023 by Lain Bailey <lain@obsproject.com>
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -32,7 +32,6 @@
 #include "obs-config.h"
 #include "obs-defs.h"
 #include "obs-data.h"
-#include "obs-ui.h"
 #include "obs-properties.h"
 #include "obs-interaction.h"
 
@@ -47,10 +46,12 @@ struct obs_scene;
 struct obs_scene_item;
 struct obs_output;
 struct obs_encoder;
+struct obs_encoder_group;
 struct obs_service;
 struct obs_module;
 struct obs_fader;
 struct obs_volmeter;
+struct obs_core_video_mix;
 
 typedef struct obs_context_data obs_object_t;
 typedef struct obs_display obs_display_t;
@@ -60,10 +61,12 @@ typedef struct obs_scene obs_scene_t;
 typedef struct obs_scene_item obs_sceneitem_t;
 typedef struct obs_output obs_output_t;
 typedef struct obs_encoder obs_encoder_t;
+typedef struct obs_encoder_group obs_encoder_group_t;
 typedef struct obs_service obs_service_t;
 typedef struct obs_module obs_module_t;
 typedef struct obs_fader obs_fader_t;
 typedef struct obs_volmeter obs_volmeter_t;
+typedef struct obs_core_video_mix obs_core_video_mix_t;
 
 typedef struct obs_weak_object obs_weak_object_t;
 typedef struct obs_weak_source obs_weak_source_t;
@@ -154,6 +157,23 @@ enum obs_bounds_type {
 	OBS_BOUNDS_MAX_ONLY,        /**< no scaling, maximum size only */
 };
 
+enum obs_audio_rendering_mode {
+	OBS_MAIN_AUDIO_RENDERING,
+	OBS_STREAMING_AUDIO_RENDERING,
+	OBS_RECORDING_AUDIO_RENDERING,
+};
+
+enum obs_video_rendering_mode {
+	OBS_MAIN_VIDEO_RENDERING,
+	OBS_STREAMING_VIDEO_RENDERING,
+	OBS_RECORDING_VIDEO_RENDERING,
+};
+
+enum obs_replay_buffer_rendering_mode {
+	OBS_STREAMING_REPLAY_BUFFER_RENDERING,
+	OBS_RECORDING_REPLAY_BUFFER_RENDERING,
+};
+
 struct obs_transform_info {
 	struct vec2 pos;
 	float rot;
@@ -163,12 +183,15 @@ struct obs_transform_info {
 	enum obs_bounds_type bounds_type;
 	uint32_t bounds_alignment;
 	struct vec2 bounds;
+	bool crop_to_bounds;
 };
 
 /**
  * Video initialization structure
  */
+
 struct obs_video_info {
+	bool initialized;
 #ifndef SWIG
 	/**
 	 * Graphics module to use (usually "libobs-opengl" or "libobs-d3d11")
@@ -176,14 +199,16 @@ struct obs_video_info {
 	const char *graphics_module;
 #endif
 
-	uint32_t fps_num; /**< Output FPS numerator */
-	uint32_t fps_den; /**< Output FPS denominator */
+	uint32_t fps_num;  /**< Output FPS numerator */
+	uint32_t fps_den;  /**< Output FPS denominator */
+	uint32_t fps_type; /**< Output FPS type */
 
 	uint32_t base_width;  /**< Base compositing width */
 	uint32_t base_height; /**< Base compositing height */
 
-	uint32_t output_width;           /**< Output width */
-	uint32_t output_height;          /**< Output height */
+	uint32_t output_width;  /**< Output width */
+	uint32_t output_height; /**< Output height */
+
 	enum video_format output_format; /**< Output format */
 
 	/** Video adapter index to use (NOTE: avoid for optimus laptops) */
@@ -237,6 +262,7 @@ struct obs_source_audio {
 	uint32_t samples_per_sec;
 
 	uint64_t timestamp;
+	int64_t dec_frame_pts;
 };
 
 struct obs_source_cea_708 {
@@ -266,6 +292,7 @@ struct obs_source_frame {
 	uint32_t width;
 	uint32_t height;
 	uint64_t timestamp;
+	uint64_t duration;
 
 	enum video_format format;
 	float color_matrix[16];
@@ -280,6 +307,7 @@ struct obs_source_frame {
 	/* used internally by libobs */
 	volatile long refs;
 	bool prev_frame;
+	bool in_use;
 };
 
 struct obs_source_frame2 {
@@ -416,6 +444,35 @@ EXPORT profiler_name_store_t *obs_get_profiler_name_store(void);
  */
 EXPORT int obs_reset_video(struct obs_video_info *ovi);
 
+EXPORT int obs_deactivate_video_info();
+
+EXPORT int obs_set_video_info(struct obs_video_info *canvas,
+			      struct obs_video_info *updated);
+
+/** Gets video info first/default */
+EXPORT bool obs_get_video_info(struct obs_video_info *ovi);
+/** Gets video info currently being rendired*/
+EXPORT bool obs_get_video_info_current(struct obs_video_info *ovi);
+/** Gets video info by index*/
+EXPORT size_t obs_get_video_info_count();
+EXPORT bool obs_get_video_info_by_index(size_t index,
+					struct obs_video_info *ovi);
+/** Gets video info used by output*/
+EXPORT bool obs_get_video_info_for_output(obs_output_t *output,
+					  struct obs_video_info *ovi,
+					  size_t index);
+/** Gets video info used by output*/
+EXPORT bool obs_get_video_info_for_encoder(obs_encoder_t *encoder,
+					   struct obs_video_info *ovi);
+
+EXPORT bool obs_get_video_info_scene_item(obs_sceneitem_t *item,
+					  struct obs_video_info *ovi);
+
+/** Remove a video info */
+EXPORT int obs_remove_video_info(struct obs_video_info *ovi);
+/** Adds new video info to array of video info objects, need to be initialized */
+EXPORT struct obs_video_info *obs_create_video_info();
+
 /**
  * Sets base audio output format/channels/samples/etc
  *
@@ -423,9 +480,6 @@ EXPORT int obs_reset_video(struct obs_video_info *ovi);
  */
 EXPORT bool obs_reset_audio(const struct obs_audio_info *oai);
 EXPORT bool obs_reset_audio2(const struct obs_audio_info2 *oai);
-
-/** Gets the current video settings, returns false if no video */
-EXPORT bool obs_get_video_info(struct obs_video_info *ovi);
 
 /** Gets the SDR white level, returns 300.f if no video */
 EXPORT float obs_get_video_sdr_white_level(void);
@@ -516,6 +570,14 @@ EXPORT const char *obs_get_module_data_path(obs_module_t *module);
  * @param  data  Specifies the module's data directory search path.
  */
 EXPORT void obs_add_module_path(const char *bin, const char *data);
+
+/**
+ * Adds a module to the list of modules allowed to load in Safe Mode.
+ * If the list is empty, all modules are allowed.
+ *
+ * @param  name  Specifies the module's name (filename sans extension).
+ */
+EXPORT void obs_add_safe_module(const char *name);
 
 /** Automatically loads all modules from module paths (convenience function) */
 EXPORT void obs_load_all_modules(void);
@@ -645,6 +707,12 @@ EXPORT audio_t *obs_get_audio(void);
 /** Gets the main video output handler for this OBS context */
 EXPORT video_t *obs_get_video(void);
 
+/** Gets the main video output handler for this OBS context */
+EXPORT video_t *obs_get_stream_video(void);
+
+/** Gets the main video output handler for this OBS context */
+EXPORT video_t *obs_get_record_video(void);
+
 /** Returns true if video is active, false otherwise */
 EXPORT bool obs_video_active(void);
 
@@ -656,6 +724,22 @@ EXPORT void obs_set_output_source(uint32_t channel, obs_source_t *source);
  * counter for that source.  Use obs_source_release to release.
  */
 EXPORT obs_source_t *obs_get_output_source(uint32_t channel);
+
+/**
+ * Adds scene to backstage view. It stays active, but is not visible on stream or recording.
+ * The main use case is creation of various scene previews while user is able to change
+ * current active scene. Use appropriate obs_deactivate_... to clear resources.
+ *
+ * The whole scene is activated for scene projector.
+ * Videos only without a sound are activated in studio mode.
+ *
+ */
+EXPORT void obs_activate_scene_on_backstage(obs_source_t *source);
+EXPORT void obs_activate_videos_on_backstage(obs_source_t *source);
+
+/** Removes scene from backstage view. */
+EXPORT void obs_deactivate_scene_on_backstage(obs_source_t *source);
+EXPORT void obs_deactivate_videos_on_backstage(obs_source_t *source);
 
 /**
  * Enumerates all input sources
@@ -688,6 +772,10 @@ EXPORT void obs_enum_encoders(bool (*enum_proc)(void *, obs_encoder_t *),
 /** Enumerates encoders */
 EXPORT void obs_enum_services(bool (*enum_proc)(void *, obs_service_t *),
 			      void *param);
+
+/** Check if global obs object know that reference */
+EXPORT bool obs_scene_is_present(obs_scene_t *checking_scene);
+EXPORT bool obs_source_is_present(obs_source_t *checking_source);
 
 /**
  * Gets a source by its name.
@@ -757,12 +845,50 @@ EXPORT void obs_render_main_view(void);
 /** Renders the last main output texture */
 EXPORT void obs_render_main_texture(void);
 
+/** Renders the output texture for a specific output*/
+EXPORT void obs_render_texture(struct obs_video_info *ovi,
+			       enum obs_video_rendering_mode mode);
+
 /** Renders the last main output texture ignoring background color */
 EXPORT void obs_render_main_texture_src_color_only(void);
 
 /** Returns the last main output texture.  This can return NULL if the texture
  * is unavailable. */
 EXPORT gs_texture_t *obs_get_main_texture(void);
+
+/** Enable/disable multiple rendering mode*/
+EXPORT void obs_set_multiple_rendering(bool multiple_rendering);
+
+/** Get current multiple rendering mode*/
+EXPORT bool obs_get_multiple_rendering(void);
+
+/** Sets video rendering mode*/
+EXPORT void obs_set_video_rendering_mode(enum obs_video_rendering_mode mode);
+
+/** Gets current video rendering mode */
+EXPORT enum obs_video_rendering_mode obs_get_video_rendering_mode(void);
+
+/** Sets audio rendering mode*/
+EXPORT void obs_set_audio_rendering_mode(enum obs_audio_rendering_mode mode);
+
+/** Gets current audio rendering mode */
+EXPORT enum obs_audio_rendering_mode obs_get_audio_rendering_mode(void);
+
+/** Sets/Gets current audio rendering canvas*/
+EXPORT struct obs_video_info *obs_get_audio_rendering_canvas(void);
+EXPORT void obs_set_audio_rendering_canvas(struct obs_video_info *ovi);
+
+/** Sets/Gets current video rendering canvas*/
+EXPORT void obs_set_video_rendering_canvas(struct obs_video_info *ovi);
+EXPORT struct obs_video_info *obs_get_video_rendering_canvas(void);
+
+/** Set the replay buffer rendering mode*/
+EXPORT void obs_set_replay_buffer_rendering_mode(
+	enum obs_replay_buffer_rendering_mode mode);
+
+/** Get current replay buffer rendering mode*/
+EXPORT enum obs_replay_buffer_rendering_mode
+obs_get_replay_buffer_rendering_mode(void);
 
 /** Sets the master user volume */
 OBS_DEPRECATED EXPORT void obs_set_master_volume(float volume);
@@ -824,6 +950,8 @@ typedef bool (*obs_enum_audio_device_cb)(void *data, const char *name,
 
 EXPORT bool obs_audio_monitoring_available(void);
 
+EXPORT void obs_reset_audio_monitoring(void);
+
 EXPORT void obs_enum_audio_monitoring_devices(obs_enum_audio_device_cb cb,
 					      void *data);
 
@@ -848,6 +976,9 @@ EXPORT void obs_remove_main_rendered_callback(void (*rendered)(void *param),
 
 EXPORT void obs_add_raw_video_callback(
 	const struct video_scale_info *conversion,
+	void (*callback)(void *param, struct video_data *frame), void *param);
+EXPORT void obs_add_raw_video_callback2(
+	const struct video_scale_info *conversion, uint32_t frame_rate_divisor,
 	void (*callback)(void *param, struct video_data *frame), void *param);
 EXPORT void obs_remove_raw_video_callback(
 	void (*callback)(void *param, struct video_data *frame), void *param);
@@ -929,8 +1060,16 @@ EXPORT obs_source_t *obs_view_get_source(obs_view_t *view, uint32_t channel);
 /** Renders the sources of this view context */
 EXPORT void obs_view_render(obs_view_t *view);
 
-/** Adds a view to the main render loop, with current obs_get_video_info state */
+/** Adds a view to the main render loop */
 EXPORT video_t *obs_view_add(obs_view_t *view);
+
+/** Adds a view to the main render loop */
+EXPORT video_t *obs_stream_view_add(obs_view_t *view,
+				    struct obs_video_info *ovi);
+
+/** Adds a view to the main render loop */
+EXPORT video_t *obs_record_view_add(obs_view_t *view,
+				    struct obs_video_info *ovi);
 
 /** Adds a view to the main render loop, with custom video settings */
 EXPORT video_t *obs_view_add2(obs_view_t *view, struct obs_video_info *ovi);
@@ -939,8 +1078,14 @@ EXPORT video_t *obs_view_add2(obs_view_t *view, struct obs_video_info *ovi);
 EXPORT void obs_view_remove(obs_view_t *view);
 
 /** Gets the video settings currently in use for this view context, returns false if no video */
-EXPORT bool obs_view_get_video_info(obs_view_t *view,
-				    struct obs_video_info *ovi);
+OBS_DEPRECATED EXPORT bool obs_view_get_video_info(obs_view_t *view,
+						   struct obs_video_info *ovi);
+
+/** Enumerate the video info of all mixes using the specified view context */
+EXPORT void obs_view_enum_video_info(obs_view_t *view,
+				     bool (*enum_proc)(void *,
+						       struct obs_video_info *),
+				     void *param);
 
 /* ------------------------------------------------------------------------- */
 /* Display context */
@@ -962,6 +1107,11 @@ EXPORT void obs_display_destroy(obs_display_t *display);
 /** Changes the size of this display */
 EXPORT void obs_display_resize(obs_display_t *display, uint32_t cx,
 			       uint32_t cy);
+#ifdef __APPLE__
+/** Creates IOSurface (Apple shared memory) */
+EXPORT uint32_t obs_display_create_iosurface(obs_display_t *display,
+					     uint32_t width, uint32_t height);
+#endif
 
 /** Updates the color space of this display */
 EXPORT void obs_display_update_color_space(obs_display_t *display);
@@ -1084,8 +1234,14 @@ EXPORT void obs_source_update(obs_source_t *source, obs_data_t *settings);
 EXPORT void obs_source_reset_settings(obs_source_t *source,
 				      obs_data_t *settings);
 
+EXPORT void obs_source_send_message(obs_source_t *source, obs_data_t *settings);
+EXPORT obs_data_array_t *obs_source_get_messages(obs_source_t *source);
+
 /** Renders a video source. */
 EXPORT void obs_source_video_render(obs_source_t *source);
+
+/** Updates a source. */
+EXPORT void obs_source_video_tick(obs_source_t *source, float seconds);
 
 /** Gets the width of a source (if it has video) */
 EXPORT uint32_t obs_source_get_width(obs_source_t *source);
@@ -1129,6 +1285,14 @@ EXPORT void obs_source_filter_remove(obs_source_t *source,
 EXPORT void obs_source_filter_set_order(obs_source_t *source,
 					obs_source_t *filter,
 					enum obs_order_movement movement);
+
+/** Gets filter index */
+EXPORT int obs_source_filter_get_index(obs_source_t *source,
+				       obs_source_t *filter);
+
+/** Sets filter index */
+EXPORT void obs_source_filter_set_index(obs_source_t *source,
+					obs_source_t *filter, size_t index);
 
 /** Gets the settings string for a source */
 EXPORT obs_data_t *obs_source_get_settings(const obs_source_t *source);
@@ -1300,6 +1464,12 @@ typedef void (*obs_source_audio_capture_t)(void *param, obs_source_t *source,
 					   const struct audio_data *audio_data,
 					   bool muted);
 
+EXPORT void obs_source_add_audio_pause_callback(obs_source_t *source,
+						signal_callback_t callback,
+						void *param);
+EXPORT void obs_source_remove_audio_pause_callback(obs_source_t *source,
+						   signal_callback_t callback,
+						   void *param);
 EXPORT void obs_source_add_audio_capture_callback(
 	obs_source_t *source, obs_source_audio_capture_t callback, void *param);
 EXPORT void obs_source_remove_audio_capture_callback(
@@ -1359,6 +1529,9 @@ EXPORT obs_data_t *obs_source_get_private_settings(obs_source_t *item);
 EXPORT obs_data_array_t *obs_source_backup_filters(obs_source_t *source);
 EXPORT void obs_source_restore_filters(obs_source_t *source,
 				       obs_data_array_t *array);
+
+/** Custom function to force source-related UI refresh from inside OBS */
+EXPORT void streamlabs_force_source_ui_refresh(obs_source_t *source);
 
 /* ------------------------------------------------------------------------- */
 /* Functions used by sources */
@@ -1453,6 +1626,9 @@ EXPORT struct obs_source_frame *obs_source_get_frame(obs_source_t *source);
 /** Releases the current async video frame */
 EXPORT void obs_source_release_frame(obs_source_t *source,
 				     struct obs_source_frame *frame);
+
+/** Reset varables for video played before */
+EXPORT void obs_source_reset_video(obs_source_t *source);
 
 /**
  * Default RGB filter handler for generic effect filters.  Processes the
@@ -1679,6 +1855,13 @@ obs_transition_audio_render(obs_source_t *transition, uint64_t *ts_out,
 			    obs_transition_audio_mix_callback_t mix_a_callback,
 			    obs_transition_audio_mix_callback_t mix_b_callback);
 
+EXPORT bool obs_transition_audio_render_do(
+	obs_source_t *transition, uint64_t *ts_out,
+	struct audio_data_mixes_outputs *audio, uint32_t mixers,
+	size_t channels, size_t sample_rate,
+	obs_transition_audio_mix_callback_t mix_a_callback,
+	obs_transition_audio_mix_callback_t mix_b_callback);
+
 /* swaps transition sources and textures as an optimization and to reduce
  * memory usage when switching between transitions */
 EXPORT void obs_transition_swap_begin(obs_source_t *tr_dest,
@@ -1811,11 +1994,17 @@ EXPORT obs_scene_t *obs_sceneitem_get_scene(const obs_sceneitem_t *item);
 EXPORT obs_source_t *obs_sceneitem_get_source(const obs_sceneitem_t *item);
 
 /* FIXME: The following functions should be deprecated and replaced with a way
- * to specify saveable private user data. -Jim */
+ * to specify saveable private user data. -Lain */
 EXPORT void obs_sceneitem_select(obs_sceneitem_t *item, bool select);
 EXPORT bool obs_sceneitem_selected(const obs_sceneitem_t *item);
 EXPORT bool obs_sceneitem_locked(const obs_sceneitem_t *item);
 EXPORT bool obs_sceneitem_set_locked(obs_sceneitem_t *item, bool lock);
+EXPORT bool obs_sceneitem_stream_visible(const obs_sceneitem_t *item);
+EXPORT bool obs_sceneitem_set_stream_visible(obs_sceneitem_t *item,
+					     bool stream_visible);
+EXPORT bool obs_sceneitem_recording_visible(const obs_sceneitem_t *item);
+EXPORT bool obs_sceneitem_set_recording_visible(obs_sceneitem_t *item,
+						bool recording_visible);
 
 /* Functions for getting/setting specific orientation of a scene item */
 EXPORT void obs_sceneitem_set_pos(obs_sceneitem_t *item,
@@ -1829,10 +2018,14 @@ EXPORT void obs_sceneitem_set_order(obs_sceneitem_t *item,
 				    enum obs_order_movement movement);
 EXPORT void obs_sceneitem_set_order_position(obs_sceneitem_t *item,
 					     int position);
+EXPORT void obs_scene_set_items_order(obs_scene_t *scene,
+				      int64_t *new_items_order,
+				      int items_count);
 EXPORT void obs_sceneitem_set_bounds_type(obs_sceneitem_t *item,
 					  enum obs_bounds_type type);
 EXPORT void obs_sceneitem_set_bounds_alignment(obs_sceneitem_t *item,
 					       uint32_t alignment);
+EXPORT void obs_sceneitem_set_bounds_crop(obs_sceneitem_t *item, bool crop);
 EXPORT void obs_sceneitem_set_bounds(obs_sceneitem_t *item,
 				     const struct vec2 *bounds);
 
@@ -1840,6 +2033,8 @@ EXPORT int64_t obs_sceneitem_get_id(const obs_sceneitem_t *item);
 
 EXPORT void obs_sceneitem_get_pos(const obs_sceneitem_t *item,
 				  struct vec2 *pos);
+EXPORT void obs_sceneitem_get_size(const obs_sceneitem_t *item,
+				   struct vec2 *size);
 EXPORT float obs_sceneitem_get_rot(const obs_sceneitem_t *item);
 EXPORT void obs_sceneitem_get_scale(const obs_sceneitem_t *item,
 				    struct vec2 *scale);
@@ -1848,13 +2043,19 @@ EXPORT uint32_t obs_sceneitem_get_alignment(const obs_sceneitem_t *item);
 EXPORT enum obs_bounds_type
 obs_sceneitem_get_bounds_type(const obs_sceneitem_t *item);
 EXPORT uint32_t obs_sceneitem_get_bounds_alignment(const obs_sceneitem_t *item);
+EXPORT bool obs_sceneitem_get_bounds_crop(const obs_sceneitem_t *item);
 EXPORT void obs_sceneitem_get_bounds(const obs_sceneitem_t *item,
 				     struct vec2 *bounds);
-
-EXPORT void obs_sceneitem_get_info(const obs_sceneitem_t *item,
-				   struct obs_transform_info *info);
-EXPORT void obs_sceneitem_set_info(obs_sceneitem_t *item,
-				   const struct obs_transform_info *info);
+OBS_DEPRECATED EXPORT void
+obs_sceneitem_get_info(const obs_sceneitem_t *item,
+		       struct obs_transform_info *info);
+OBS_DEPRECATED EXPORT void
+obs_sceneitem_set_info(obs_sceneitem_t *item,
+		       const struct obs_transform_info *info);
+EXPORT void obs_sceneitem_get_info2(const obs_sceneitem_t *item,
+				    struct obs_transform_info *info);
+EXPORT void obs_sceneitem_set_info2(obs_sceneitem_t *item,
+				    const struct obs_transform_info *info);
 
 EXPORT void obs_sceneitem_get_draw_transform(const obs_sceneitem_t *item,
 					     struct matrix4 *transform);
@@ -1865,6 +2066,9 @@ EXPORT void obs_sceneitem_get_box_scale(const obs_sceneitem_t *item,
 
 EXPORT bool obs_sceneitem_visible(const obs_sceneitem_t *item);
 EXPORT bool obs_sceneitem_set_visible(obs_sceneitem_t *item, bool visible);
+EXPORT void obs_sceneitem_set_canvas(obs_sceneitem_t *item,
+				     struct obs_video_info *canvas);
+EXPORT struct obs_video_info *obs_sceneitem_get_canvas(obs_sceneitem_t *item);
 
 struct obs_sceneitem_crop {
 	int left;
@@ -2026,6 +2230,9 @@ EXPORT bool obs_weak_output_references_output(obs_weak_output_t *weak,
 EXPORT const char *obs_output_get_name(const obs_output_t *output);
 
 /** Starts the output. */
+EXPORT bool obs_output_is_ready_to_update(obs_output_t *output);
+
+/** Starts the output. */
 EXPORT bool obs_output_start(obs_output_t *output);
 
 /** Stops the output. */
@@ -2133,6 +2340,17 @@ EXPORT void obs_output_set_video_encoder(obs_output_t *output,
 					 obs_encoder_t *encoder);
 
 /**
+ * Sets the current video encoder associated with this output,
+ * required for encoded outputs.
+ *
+ * The idx parameter specifies the video encoder index.
+ * Only used with outputs that have multiple video outputs (FFmpeg typically),
+ * otherwise the parameter is ignored.
+ */
+EXPORT void obs_output_set_video_encoder2(obs_output_t *output,
+					  obs_encoder_t *encoder, size_t idx);
+
+/**
  * Sets the current audio encoder associated with this output,
  * required for encoded outputs.
  *
@@ -2145,6 +2363,16 @@ EXPORT void obs_output_set_audio_encoder(obs_output_t *output,
 
 /** Returns the current video encoder associated with this output */
 EXPORT obs_encoder_t *obs_output_get_video_encoder(const obs_output_t *output);
+
+/**
+ * Returns the current video encoder associated with this output.
+ *
+ * The idx parameter specifies the video encoder index.
+ * Only used with outputs that have multiple video outputs (FFmpeg typically),
+ * otherwise specifying an idx > 0 returns a NULL.
+ * */
+EXPORT obs_encoder_t *obs_output_get_video_encoder2(const obs_output_t *output,
+						    size_t idx);
 
 /**
  * Returns the current audio encoder associated with this output
@@ -2184,11 +2412,44 @@ EXPORT int obs_output_get_total_frames(const obs_output_t *output);
 EXPORT void obs_output_set_preferred_size(obs_output_t *output, uint32_t width,
 					  uint32_t height);
 
+/**
+ * Sets the preferred scaled resolution for this output.  Set width and height
+ * to 0 to disable scaling.
+ *
+ * If this output uses an encoder, it will call obs_encoder_set_scaled_size on
+ * the encoder before the stream is started.  If the encoder is already active,
+ * then this function will trigger a warning and do nothing.
+ *
+ * The idx parameter specifies the video encoder index to apply the scaling to.
+ * Only used with outputs that have multiple video outputs (FFmpeg typically),
+ * otherwise the parameter is ignored.
+ */
+EXPORT void obs_output_set_preferred_size2(obs_output_t *output, uint32_t width,
+					   uint32_t height, size_t idx);
+
 /** For video outputs, returns the width of the encoded image */
 EXPORT uint32_t obs_output_get_width(const obs_output_t *output);
 
+/**
+ * For video outputs, returns the width of the encoded image.
+ *
+ * The idx parameter specifies the video encoder index.
+ * Only used with outputs that have multiple video outputs (FFmpeg typically),
+ * otherwise the parameter is ignored and returns 0.
+ */
+EXPORT uint32_t obs_output_get_width2(const obs_output_t *output, size_t idx);
+
 /** For video outputs, returns the height of the encoded image */
 EXPORT uint32_t obs_output_get_height(const obs_output_t *output);
+
+/**
+ * For video outputs, returns the height of the encoded image.
+ *
+ * The idx parameter specifies the video encoder index.
+ * Only used with outputs that have multiple video outputs (FFmpeg typically),
+ * otherwise the parameter is ignored and returns 0.
+ */
+EXPORT uint32_t obs_output_get_height2(const obs_output_t *output, size_t idx);
 
 EXPORT const char *obs_output_get_id(const obs_output_t *output);
 
@@ -2205,6 +2466,7 @@ EXPORT float obs_output_get_congestion(obs_output_t *output);
 EXPORT int obs_output_get_connect_time_ms(obs_output_t *output);
 
 EXPORT bool obs_output_reconnecting(const obs_output_t *output);
+EXPORT bool obs_output_connecting(const obs_output_t *output);
 
 /** Pass a string of the last output error, for UI use */
 EXPORT void obs_output_set_last_error(obs_output_t *output,
@@ -2249,7 +2511,7 @@ EXPORT void
 obs_output_set_audio_conversion(obs_output_t *output,
 				const struct audio_convert_info *conversion);
 
-/** Returns whether data capture can begin with the specified flags */
+/** Returns whether data capture can begin  */
 EXPORT bool obs_output_can_begin_data_capture(const obs_output_t *output,
 					      uint32_t flags);
 
@@ -2261,12 +2523,6 @@ EXPORT bool obs_output_initialize_encoders(obs_output_t *output,
  * Begins data capture from media/encoders.
  *
  * @param  output  Output context
- * @param  flags   Set this to 0 to use default output flags set in the
- *                 obs_output_info structure, otherwise set to a either
- *                 OBS_OUTPUT_VIDEO or OBS_OUTPUT_AUDIO to specify whether to
- *                 connect audio or video.  This is useful for things like
- *                 ffmpeg which may or may not always want to use both audio
- *                 and video.
  * @return         true if successful, false otherwise.
  */
 EXPORT bool obs_output_begin_data_capture(obs_output_t *output, uint32_t flags);
@@ -2281,6 +2537,8 @@ EXPORT void obs_output_end_data_capture(obs_output_t *output);
  * @param  code    Error code (or OBS_OUTPUT_SUCCESS if not an error)
  */
 EXPORT void obs_output_signal_stop(obs_output_t *output, int code);
+
+EXPORT void obs_output_signal_write(obs_output_t *output, const char *signal);
 
 EXPORT uint64_t obs_output_get_pause_offset(obs_output_t *output);
 
@@ -2335,6 +2593,15 @@ EXPORT bool obs_weak_encoder_references_encoder(obs_weak_encoder_t *weak,
 EXPORT void obs_encoder_set_name(obs_encoder_t *encoder, const char *name);
 EXPORT const char *obs_encoder_get_name(const obs_encoder_t *encoder);
 
+EXPORT void obs_encoder_set_video_mix(obs_encoder_t *encoder,
+				      struct obs_core_video_mix *video);
+
+EXPORT video_t *obs_video_mix_get_video(struct obs_core_video_mix *mix);
+
+EXPORT obs_core_video_mix_t *
+obs_video_mix_get(struct obs_video_info *ovi,
+		  enum obs_video_rendering_mode mode);
+
 /** Returns the codec of an encoder by the id */
 EXPORT const char *obs_get_encoder_codec(const char *id);
 
@@ -2355,6 +2622,46 @@ EXPORT enum obs_encoder_type obs_encoder_get_type(const obs_encoder_t *encoder);
 EXPORT void obs_encoder_set_scaled_size(obs_encoder_t *encoder, uint32_t width,
 					uint32_t height);
 
+/**
+ * Enable/disable GPU based scaling for a video encoder.
+ * OBS_SCALE_DISABLE disables GPU based scaling (default),
+ * any other value enables GPU based scaling. If the encoder
+ * is active, this function will trigger a warning, and do nothing.
+ */
+EXPORT void obs_encoder_set_gpu_scale_type(obs_encoder_t *encoder,
+					   enum obs_scale_type gpu_scale_type);
+
+/**
+ * Set frame rate divisor for a video encoder. This allows recording at
+ * a partial frame rate compared to the base frame rate, e.g. 60 FPS with
+ * divisor = 2 will record at 30 FPS, with divisor = 3 at 20, etc.
+ *
+ * Can only be called on stopped encoders, changing this on the fly is not supported
+ */
+EXPORT bool obs_encoder_set_frame_rate_divisor(obs_encoder_t *encoder,
+					       uint32_t divisor);
+
+/**
+ * Adds region of interest (ROI) for an encoder. This allows prioritizing
+ * quality of regions of the frame.
+ * If regions overlap, regions added earlier take precedence.
+ *
+ * Returns false if the encoder does not support ROI or region is invalid.
+ */
+EXPORT bool obs_encoder_add_roi(obs_encoder_t *encoder,
+				const struct obs_encoder_roi *roi);
+/** For video encoders, returns true if any ROIs were set */
+EXPORT bool obs_encoder_has_roi(const obs_encoder_t *encoder);
+/** Clear all regions */
+EXPORT void obs_encoder_clear_roi(obs_encoder_t *encoder);
+/** Enumerate regions with callback (reverse order of addition) */
+EXPORT void obs_encoder_enum_roi(obs_encoder_t *encoder,
+				 void (*enum_proc)(void *,
+						   struct obs_encoder_roi *),
+				 void *param);
+/** Get ROI increment, encoders must rebuild their ROI map if it has changed */
+EXPORT uint32_t obs_encoder_get_roi_increment(const obs_encoder_t *encoder);
+
 /** For video encoders, returns true if pre-encode scaling is enabled */
 EXPORT bool obs_encoder_scaling_enabled(const obs_encoder_t *encoder);
 
@@ -2363,6 +2670,15 @@ EXPORT uint32_t obs_encoder_get_width(const obs_encoder_t *encoder);
 
 /** For video encoders, returns the height of the encoded image */
 EXPORT uint32_t obs_encoder_get_height(const obs_encoder_t *encoder);
+
+/** For video encoders, returns whether GPU scaling is enabled */
+EXPORT bool obs_encoder_gpu_scaling_enabled(obs_encoder_t *encoder);
+
+/** For video encoders, returns GPU scaling type */
+EXPORT enum obs_scale_type obs_encoder_get_scale_type(obs_encoder_t *encoder);
+
+/** For video encoders, returns the frame rate divisor (default is 1) */
+EXPORT uint32_t obs_encoder_get_frame_rate_divisor(const obs_encoder_t *encoder);
 
 /** For audio encoders, returns the sample rate of the audio */
 EXPORT uint32_t obs_encoder_get_sample_rate(const obs_encoder_t *encoder);
@@ -2422,6 +2738,13 @@ EXPORT void obs_encoder_set_audio(obs_encoder_t *encoder, audio_t *audio);
 EXPORT video_t *obs_encoder_video(const obs_encoder_t *encoder);
 
 /**
+ * Returns the parent video output context used with this encoder, or NULL if not
+ * a video context. Used when an FPS divisor is set, where the original video
+ * context would not otherwise be gettable.
+ */
+EXPORT video_t *obs_encoder_parent_video(const obs_encoder_t *encoder);
+
+/**
  * Returns the audio output context used with this encoder, or NULL if not
  * a audio context
  */
@@ -2457,11 +2780,25 @@ EXPORT void *obs_encoder_create_rerouted(obs_encoder_t *encoder,
 /** Returns whether encoder is paused */
 EXPORT bool obs_encoder_paused(const obs_encoder_t *output);
 
+/** Set encoder error to outputs */
+EXPORT void obs_outputs_set_last_error(obs_encoder_t *encoder,
+				       const char *error_text);
 EXPORT const char *obs_encoder_get_last_error(obs_encoder_t *encoder);
 EXPORT void obs_encoder_set_last_error(obs_encoder_t *encoder,
 				       const char *message);
 
 EXPORT uint64_t obs_encoder_get_pause_offset(const obs_encoder_t *encoder);
+
+/**
+ * Creates an "encoder group", allowing synchronized startup of encoders within
+ * the group. Encoder groups are single owner, and hold strong references to
+ * encoders within the group. Calling destroy on an active group will not actually
+ * destroy the group until it becomes completely inactive.
+ */
+EXPORT bool obs_encoder_set_group(obs_encoder_t *encoder,
+				  obs_encoder_group_t *group);
+EXPORT obs_encoder_group_t *obs_encoder_group_create();
+EXPORT void obs_encoder_group_destroy(obs_encoder_group_t *group);
 
 /* ------------------------------------------------------------------------- */
 /* Stream Services */
@@ -2512,6 +2849,7 @@ EXPORT const char *obs_service_get_type(const obs_service_t *service);
 
 /** Updates the settings of the service context */
 EXPORT void obs_service_update(obs_service_t *service, obs_data_t *settings);
+EXPORT bool obs_service_is_ready_to_update(obs_service_t *service);
 
 /** Returns the current settings for this service */
 EXPORT obs_data_t *obs_service_get_settings(const obs_service_t *service);
